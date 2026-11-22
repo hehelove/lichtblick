@@ -1,5 +1,5 @@
 # Build stage
-FROM node:22 AS build
+FROM node:24.22.3-bookworm@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496 AS build
 WORKDIR /src
 COPY . ./
 
@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/src/.yarn/cache yarn install --immutable
 RUN yarn run web:build:prod
 
 # Release stage
-FROM caddy:2.5.2-alpine
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 WORKDIR /src
 COPY --from=build /src/web/.webpack ./
 
