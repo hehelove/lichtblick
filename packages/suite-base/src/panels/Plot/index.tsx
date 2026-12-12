@@ -18,10 +18,12 @@ import Panel from "@lichtblick/suite-base/components/Panel";
 
 import Plot from "./Plot";
 import { DEFAULT_PLOT_CONFIG } from "./constants";
+import { migratePlotConfig } from "./migrateConfig";
 
 export default Panel(
   Object.assign(Plot, {
     panelType: "Plot",
     defaultConfig: DEFAULT_PLOT_CONFIG,
+    migrateConfig: migratePlotConfig,
   }),
 );

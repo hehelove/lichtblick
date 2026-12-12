@@ -27,7 +27,7 @@ import { WebpackArgv } from "./WebpackArgv";
 declare var __dirname: string | undefined;
 
 let currentDirHref: string | undefined;
-let localRequireInstance: NodeRequire | undefined;
+let localRequireInstance: NodeJS.Require | undefined;
 
 function initModuleLocals(packageDir: string | undefined): void {
   if (currentDirHref != undefined) {
@@ -284,6 +284,7 @@ export function makeConfig(
         API_URL: JSON.stringify(process.env.API_URL),
         DEV_WORKSPACE: JSON.stringify(process.env.DEV_WORKSPACE),
         OTLP_ENDPOINT: JSON.stringify(process.env.OTLP_ENDPOINT),
+        LAYOUT_FAVORITES_ENABLED: JSON.stringify(process.env.LAYOUT_FAVORITES_ENABLED ?? ""),
         ...buildEnvVars(),
       }),
       // https://webpack.js.org/plugins/ignore-plugin/#example-of-ignoring-moment-locales

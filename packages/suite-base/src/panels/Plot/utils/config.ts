@@ -89,6 +89,10 @@ export type PlotLegendDisplay =
   | "bottomLeft"
   | "bottomRight";
 
+export type PlotTimeWindowMode = "fixed" | "sliding";
+
+export type PlotPlayheadPosition = "center" | "right";
+
 export type PlotConfig = DeprecatedPlotConfig & {
   paths: PlotPath[];
   minXValue?: number;
@@ -109,7 +113,9 @@ export type PlotConfig = DeprecatedPlotConfig & {
   xAxisLabel?: string;
   yAxisLabel?: string;
   yAxisLabelRight?: string;
+  timeWindowMode: PlotTimeWindowMode;
   followingViewWidth?: number;
+  playheadPosition?: PlotPlayheadPosition;
   sidebarDimension: number;
   [PANEL_TITLE_CONFIG_KEY]?: string;
 };

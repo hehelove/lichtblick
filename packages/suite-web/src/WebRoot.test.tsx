@@ -19,7 +19,11 @@ jest.mock("@lichtblick/suite-base", () => {
   const Stub = jest.fn();
   return {
     __esModule: true,
-    AppSetting: { SHOW_DEBUG_PANELS: "showDebugPanels" },
+    AppSetting: {
+      SHOW_DEBUG_PANELS: "showDebugPanels",
+      LAYOUT_SYNC_WORKSPACE: "layoutSyncWorkspace",
+    },
+    CompareFilesDataSourceFactory: Stub,
     IdbExtensionLoader: Stub,
     RemoteExtensionLoader: Stub,
     FoxgloveWebSocketDataSourceFactory: Stub,
@@ -43,7 +47,10 @@ jest.mock("@lichtblick/suite-base/constants/config", () => ({
 
 jest.mock("./services/LocalStorageAppConfiguration", () => ({
   __esModule: true,
-  default: jest.fn(),
+  default: jest.fn().mockImplementation(() => ({
+    get: jest.fn(),
+    set: jest.fn(),
+  })),
 }));
 
 describe("WebRoot", () => {

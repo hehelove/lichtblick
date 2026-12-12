@@ -62,7 +62,7 @@ import {
 } from "./publish";
 import type { LayerSettingsTransform } from "./renderables/FrameAxes";
 import { parseColorCorrectionRecords } from "./renderables/Images/colorCorrection";
-import { PublishClickEventMap } from "./renderables/PublishClickTool";
+import { PublishClickEventMap, PublishClickType } from "./renderables/PublishClickTool";
 import { DEFAULT_PUBLISH_SETTINGS } from "./renderables/PublishSettings";
 import { synchronizedTopics } from "./topicSynchronization";
 import { Shared3DPanelState, ThreeDeeRenderProps } from "./types";
@@ -765,10 +765,10 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
 
     renderer.setCurrentTime(newTimeNs);
     if (didSeek) {
-      renderer.handleSeek(oldTimeNs, allFrames);
+      renderer.handleSeek(oldTimeNs);
       setDidSeek(false);
     }
-  }, [currentTime, renderer, didSeek, allFrames]);
+  }, [currentTime, renderer, didSeek]);
 
   // Keep the renderer colorScheme and backgroundColor up to date
   useEffect(() => {
@@ -1026,6 +1026,14 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     }
   }, [publishActive, renderer]);
 
+  const onChangePublishClickType = useCallback(
+    (type: PublishClickType) => {
+      renderer?.publishClickTool.setPublishClickType(type);
+      renderer?.publishClickTool.start();
+    },
+    [renderer],
+  );
+
   const onTogglePerspective = useCallback(() => {
     const currentState = renderer?.getCameraState()?.perspective ?? false;
     actionHandler({
@@ -1090,10 +1098,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
             onClickPublish={onClickPublish}
             onShowTopicSettings={onShowTopicSettings}
             publishClickType={renderer?.publishClickTool.publishClickType ?? "point"}
-            onChangePublishClickType={(type) => {
-              renderer?.publishClickTool.setPublishClickType(type);
-              renderer?.publishClickTool.start();
-            }}
+            onChangePublishClickType={onChangePublishClickType}
             timezone={timezone}
           />
         </RendererContext.Provider>

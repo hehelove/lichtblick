@@ -17,6 +17,8 @@ export type GenericPanelProps<Config> = {
 export interface PanelStatics<Config> {
   panelType: string;
   defaultConfig: Config;
+  /** Optional one-way migration applied to a persisted config before defaults are merged. */
+  migrateConfig?(this: void, config: Config): Config;
 }
 
 export type SetVisibleLogs = {

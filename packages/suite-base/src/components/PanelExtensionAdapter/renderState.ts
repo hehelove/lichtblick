@@ -299,15 +299,17 @@ function initRenderStateBuilder(): BuildRenderStateFn {
               { emitAlert },
             );
           }
-          runTopicConverters(
-            { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
-            topicConverters.byInput,
-            topicConverterFns,
-            postProcessedFrame,
-            globalVariablesReadonly,
-            { emitAlert },
-            subscribedOutputTopics,
-          );
+          if (topicConverters.byInput.has(messageEvent.topic)) {
+            runTopicConverters(
+              { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
+              topicConverters.byInput,
+              topicConverterFns,
+              postProcessedFrame,
+              globalVariablesReadonly,
+              { emitAlert },
+              subscribedOutputTopics,
+            );
+          }
           lastMessageByTopic.set(messageEvent.topic, messageEvent);
         }
         renderState.currentFrame = postProcessedFrame;
@@ -327,15 +329,17 @@ function initRenderStateBuilder(): BuildRenderStateFn {
               { emitAlert },
             );
           }
-          runTopicConverters(
-            { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
-            topicConverters.byInput,
-            topicConverterFns,
-            postProcessedFrame,
-            globalVariablesReadonly,
-            { emitAlert },
-            subscribedOutputTopics,
-          );
+          if (topicConverters.byInput.has(messageEvent.topic)) {
+            runTopicConverters(
+              { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
+              topicConverters.byInput,
+              topicConverterFns,
+              postProcessedFrame,
+              globalVariablesReadonly,
+              { emitAlert },
+              subscribedOutputTopics,
+            );
+          }
         }
         renderState.currentFrame = postProcessedFrame;
         shouldRender.value = true;
@@ -354,15 +358,17 @@ function initRenderStateBuilder(): BuildRenderStateFn {
               { emitAlert },
             );
           }
-          runTopicConverters(
-            { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
-            topicConverters.byInput,
-            topicConverterFns,
-            postProcessedFrame,
-            globalVariablesReadonly,
-            { emitAlert },
-            subscribedOutputTopics,
-          );
+          if (topicConverters.byInput.has(messageEvent.topic)) {
+            runTopicConverters(
+              { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
+              topicConverters.byInput,
+              topicConverterFns,
+              postProcessedFrame,
+              globalVariablesReadonly,
+              { emitAlert },
+              subscribedOutputTopics,
+            );
+          }
         }
         renderState.currentFrame = postProcessedFrame;
         shouldRender.value = true;
@@ -386,12 +392,14 @@ function initRenderStateBuilder(): BuildRenderStateFn {
       ) {
         shouldRender.value = true;
         const blocksToProcess = newBlocks ?? prevBlocks ?? [];
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- allFrames remains supported for legacy panels
         const frames: MessageEvent[] = (renderState.allFrames = []);
         // only populate allFrames with topics that the panel wants to preload. For a preload
         // subscription to a topic-converter outputTopic, preload its inputTopics instead (the
         // outputTopic is virtual and produced from those inputs).
         const preloadTopics = new Set<string>();
         for (const sub of subscriptions) {
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- preload subscriptions remain supported
           if (sub.preload !== true) {
             continue;
           }
@@ -438,15 +446,17 @@ function initRenderStateBuilder(): BuildRenderStateFn {
                   { emitAlert },
                 );
               }
-              runTopicConverters(
-                { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
-                topicConverters.byInput,
-                topicConverterFnsForBlocks,
-                frames,
-                globalVariablesReadonly,
-                { emitAlert },
-                subscribedOutputTopics,
-              );
+              if (topicConverters.byInput.has(messageEvent.topic)) {
+                runTopicConverters(
+                  { ...messageEvent, topicConfig: configTopics[messageEvent.topic] },
+                  topicConverters.byInput,
+                  topicConverterFnsForBlocks,
+                  frames,
+                  globalVariablesReadonly,
+                  { emitAlert },
+                  subscribedOutputTopics,
+                );
+              }
             },
           );
         }
