@@ -10,6 +10,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import ThemeProvider from "@lichtblick/suite-base/theme/ThemeProvider";
 
 import { HoverTooltip } from "./HoverTooltip";
+import { HOVER_TOOLTIP_GRACE_PERIOD_MS } from "./constants";
 import type { HoverEntityInfo } from "./types";
 
 function makeCanvas(bounds?: Partial<DOMRect>): HTMLCanvasElement {
@@ -163,6 +164,28 @@ describe("<HoverTooltip />", () => {
     await waitFor(() => {
       expect(view.container.querySelector(".MuiPaper-root")).toBeNull();
     });
+  });
+
+  it("短暂移出后重新进入画布时显示新目标，不沿用旧目标的隐藏计时结果", () => {
+    const canvas = makeCanvas();
+    const position = { clientX: 50, clientY: 50 };
+    const view = renderHoverTooltip({
+      canvas,
+      position,
+      entities: [{ entityId: "a", metadata: [] }],
+    });
+    for (const entities of [[], [{ entityId: "c", metadata: [] }]]) {
+      view.rerender(
+        <ThemeProvider isDark={false}>
+          <HoverTooltip canvas={canvas} position={position} entities={entities} />
+        </ThemeProvider>,
+      );
+    }
+    act(() => {
+      jest.advanceTimersByTime(HOVER_TOOLTIP_GRACE_PERIOD_MS);
+    });
+    expect(view.queryByText("a")).not.toBeInTheDocument();
+    expect(view.getByText("c")).toBeInTheDocument();
   });
 
   it("pins on hover during grace and hides after leave delay", async () => {

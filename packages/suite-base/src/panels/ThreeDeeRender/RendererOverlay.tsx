@@ -177,7 +177,7 @@ export const RendererOverlay = memo(function RendererOverlayComponent(
     undefined,
   );
   const [interactionsTabType, setInteractionsTabType] = useState<TabType | undefined>(undefined);
-  const [hoveredEntities, setHoveredEntities] = useState<HoverEntityInfo[]>([]);
+  const [hoveredRenderables, setHoveredRenderables] = useState<PickedRenderable[]>([]);
   const [hoverPosition, setHoverPosition] = useState<{ clientX: number; clientY: number }>({
     clientX: 0,
     clientY: 0,
@@ -256,37 +256,58 @@ export const RendererOverlay = memo(function RendererOverlayComponent(
     ),
   );
 
-  useRendererEvent(
-    "renderableHovered",
-    useCallback(
-      (selections) => {
-        const infos: HoverEntityInfo[] = [];
-        for (const pickedRenderable of selections) {
-          const topic = pickedRenderable.renderable.topic;
-          const details: Record<string, unknown> | undefined =
-            pickedRenderable.instanceIndex == undefined
-              ? pickedRenderable.renderable.details()
-              : pickedRenderable.renderable.instanceDetails(pickedRenderable.instanceIndex);
+  useRendererEvent("renderableHovered", setHoveredRenderables);
 
-          const metadata = extractHoverMetadata(details);
-
-          // Avoid showing tooltips for non-user-facing objects when hovering empty space.
-          // If a renderable has no associated topic and no metadata, it doesn't provide useful info.
-          if (topic == undefined && metadata.length === 0) {
-            continue;
-          }
-
-          infos.push({
-            topic,
-            entityId: getHoverEntityId(pickedRenderable),
-            metadata,
-          });
+  useEffect(() => {
+    if (hoveredRenderables.length === 0) {
+      return;
+    }
+    // 鼠标直接离开画布或实体被回收时不会再触发空白处拾取。固定提示仍由浮层自行管理。
+    const clearHover = () => {
+      setHoveredRenderables([]);
+    };
+    const canvas = props.canvas;
+    canvas?.addEventListener("mouseleave", clearHover);
+    for (const { renderable } of hoveredRenderables) {
+      if (renderable instanceof RenderablePrimitive) {
+        renderable.addEventListener("removed", clearHover);
+      }
+    }
+    return () => {
+      canvas?.removeEventListener("mouseleave", clearHover);
+      for (const { renderable } of hoveredRenderables) {
+        if (renderable instanceof RenderablePrimitive) {
+          renderable.removeEventListener("removed", clearHover);
         }
-        setHoveredEntities(infos);
-      },
-      [getHoverEntityId],
-    ),
-  );
+      }
+    };
+  }, [hoveredRenderables, props.canvas]);
+
+  const hoveredEntities = useMemo(() => {
+    const infos: HoverEntityInfo[] = [];
+    for (const pickedRenderable of hoveredRenderables) {
+      const topic = pickedRenderable.renderable.topic;
+      const details: Record<string, unknown> | undefined =
+        pickedRenderable.instanceIndex == undefined
+          ? pickedRenderable.renderable.details()
+          : pickedRenderable.renderable.instanceDetails(pickedRenderable.instanceIndex);
+
+      const metadata = extractHoverMetadata(details);
+
+      // Avoid showing tooltips for non-user-facing objects when hovering empty space.
+      // If a renderable has no associated topic and no metadata, it doesn't provide useful info.
+      if (topic == undefined && metadata.length === 0) {
+        continue;
+      }
+
+      infos.push({
+        topic,
+        entityId: getHoverEntityId(pickedRenderable),
+        metadata,
+      });
+    }
+    return infos;
+  }, [getHoverEntityId, hoveredRenderables]);
 
   const [showResetViewButton, setShowResetViewButton] = useState(renderer?.canResetView() ?? false);
   const refreshResetViewButton = useCallback(() => {

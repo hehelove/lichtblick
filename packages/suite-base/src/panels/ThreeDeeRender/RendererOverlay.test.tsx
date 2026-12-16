@@ -334,6 +334,30 @@ describe("<RendererOverlay /> hover wiring", () => {
     expect(entity.metadata).toEqual(expect.arrayContaining([{ key: "id", value: "9" }]));
   });
 
+  it.each(["鼠标直接离开画布", "目标回收"])("%s 时清空普通悬浮信息", (action) => {
+    const canvas = document.createElement("canvas");
+    const parent = new Object3D();
+    const renderable = new RenderablePrimitive("a", mockRenderer as unknown as IRenderer);
+    renderable.userData.entity = makeSceneEntity({ id: "a" });
+    parent.add(renderable);
+    renderOverlay(canvas);
+    act(() => {
+      mockRendererEventCallbacks.get("renderableHovered")?.([{ renderable }]);
+    });
+    expect(mockLastHoverTooltipProps.entities).toHaveLength(1);
+
+    act(() => {
+      if (action === "目标回收") {
+        parent.remove(renderable);
+        renderable.userData.entity = makeSceneEntity({ id: "c" });
+      } else {
+        canvas.dispatchEvent(new MouseEvent("mouseleave"));
+      }
+    });
+    expect(mockLastHoverTooltipProps.entities).toEqual([]);
+    expect(mockRenderer.setSelectedRenderable).not.toHaveBeenCalled();
+  });
+
   it("clears hovered entities when selections are empty", async () => {
     const canvas = document.createElement("canvas");
     canvas.getBoundingClientRect = jest.fn(() => ({

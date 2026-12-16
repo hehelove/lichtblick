@@ -58,15 +58,6 @@ export function HoverTooltip({
     }, HOVER_TOOLTIP_DWELL_MS);
   }, []);
 
-  const startGraceHideTimer = useCallback(() => {
-    graceTimer.current = setTimeout(() => {
-      if (modeRef.current === "grace") {
-        setMode("hidden");
-        setVisibleEntities([]);
-      }
-    }, HOVER_TOOLTIP_GRACE_PERIOD_MS);
-  }, []);
-
   const startGraceTransitionTimer = useCallback(() => {
     graceTimer.current = setTimeout(() => {
       if (modeRef.current !== "grace") {
@@ -130,15 +121,15 @@ export function HoverTooltip({
         setFrozenPosition(position);
         pendingEntities.current = [];
         setMode("grace");
-        startGraceHideTimer();
+        startGraceTransitionTimer();
         return;
       }
       if (currentMode === "grace") {
-        // Already in grace – just clear pending so the timer hides the tooltip.
+        // 等待期间移出所有目标，计时结束时隐藏提示。
         pendingEntities.current = [];
       }
     },
-    [position, startGraceHideTimer],
+    [position, startGraceTransitionTimer],
   );
 
   // ---------------------------------------------------------------------------
