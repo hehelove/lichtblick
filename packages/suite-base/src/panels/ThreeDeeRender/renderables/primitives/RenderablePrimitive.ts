@@ -6,6 +6,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
 import { SceneEntity } from "@foxglove/schemas";
+import type { Object3D } from "three";
 
 import { IRenderer } from "@lichtblick/suite-base/panels/ThreeDeeRender/IRenderer";
 import { BaseUserData, Renderable } from "@lichtblick/suite-base/panels/ThreeDeeRender/Renderable";
@@ -44,6 +45,20 @@ export class RenderablePrimitive extends Renderable<EntityRenderableUserData> {
   ) {
     super(name, renderer, userData);
   }
+
+  public override add(...objects: Object3D[]): this {
+    // 扩容和复挂时，子树需要继承当前选中层，避免新节点丢失高亮或缓存节点残留高亮。
+    for (const object of objects) {
+      if (object.layers.mask !== this.layers.mask) {
+        object.traverse((node) => {
+          node.layers.mask = this.layers.mask;
+        });
+      }
+      super.add(object);
+    }
+    return this;
+  }
+
   public update(
     topic: string | undefined,
     entity: SceneEntity | undefined,

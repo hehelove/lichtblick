@@ -146,23 +146,27 @@ export class FoxgloveSceneEntities extends SceneExtension<TopicEntities> {
   #handleSceneUpdate = (messageEvent: PartialMessageEvent<SceneUpdate>): void => {
     const topic = messageEvent.topic;
     const sceneUpdates = messageEvent.message;
-
+    const deletions: SceneEntityDeletion[] = [];
     for (const deletionMsg of sceneUpdates.deletions ?? []) {
       if (deletionMsg) {
-        const deletion = normalizeSceneEntityDeletion(deletionMsg);
-        this.#getTopicEntities(topic).deleteEntities(deletion);
+        deletions.push(normalizeSceneEntityDeletion(deletionMsg));
       }
     }
-
+    const entities: SceneEntity[] = [];
     for (const entityMsg of sceneUpdates.entities ?? []) {
       if (entityMsg) {
-        const entity = normalizeSceneEntity(entityMsg);
-        this.#getTopicEntities(topic).addOrUpdateEntity(
-          entity,
-          toNanoSec(messageEvent.receiveTime),
-        );
+        entities.push(normalizeSceneEntity(entityMsg));
       }
     }
+    if (deletions.length === 0 && entities.length === 0) {
+      return;
+    }
+
+    this.#getTopicEntities(topic).syncEntities(
+      deletions,
+      entities,
+      toNanoSec(messageEvent.receiveTime),
+    );
   };
 
   #getTopicEntities(topic: string): TopicEntities {

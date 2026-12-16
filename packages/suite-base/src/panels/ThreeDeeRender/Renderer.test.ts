@@ -6,7 +6,7 @@
 // License, v2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
-import { FrameTransform, FrameTransforms } from "@foxglove/schemas";
+import { FrameTransform, FrameTransforms, SceneEntityDeletionType } from "@foxglove/schemas";
 import { setupJestCanvasMock } from "jest-canvas-mock";
 import * as THREE from "three";
 
@@ -26,6 +26,8 @@ import IAnalytics from "@lichtblick/suite-base/services/IAnalytics";
 import { BasicBuilder } from "@lichtblick/test-builders";
 
 import { RendererConfig } from "./IRenderer";
+import { FoxgloveSceneEntities } from "./renderables/SceneEntities";
+import { RenderablePrimitive } from "./renderables/primitives/RenderablePrimitive";
 
 jest.mock("./Picker", () => {
   const actual = jest.requireActual("./Picker");
@@ -589,6 +591,132 @@ describe("3D Renderer", () => {
     ]);
 
     renderer.dispose();
+  });
+
+  describe("场景实体选中状态", () => {
+    let renderer: Renderer;
+    const topic = "/map";
+    const all = [{ type: SceneEntityDeletionType.ALL }];
+
+    beforeEach(() => {
+      renderer = new Renderer({
+        ...defaultRendererProps,
+        config: { ...defaultRendererConfig, topics: { [topic]: { visible: true } } },
+        canvas,
+      });
+    });
+
+    afterEach(() => {
+      renderer.dispose();
+    });
+
+    function send(ids: string[], { pointCount = 2, cubeCount = 0 } = {}) {
+      renderer.addMessageEvent({
+        topic,
+        schemaName: "foxglove.SceneUpdate",
+        receiveTime: { sec: 0, nsec: 0 },
+        sizeInBytes: 0,
+        message: {
+          deletions: all,
+          entities: ids.map((id) => ({
+            id,
+            frame_id: "world",
+            lifetime: { sec: 1, nsec: 0 },
+            ...(cubeCount > 0
+              ? { cubes: Array.from({ length: cubeCount }, () => ({})) }
+              : { lines: [{ points: Array.from({ length: pointCount }, (_, x) => ({ x })) }] }),
+          })),
+        },
+      });
+      renderer.animationFrame();
+    }
+
+    function find(id: string) {
+      const extension = renderer.sceneExtensions.get(FoxgloveSceneEntities.extensionId);
+      const primitive = extension?.renderables
+        .get(topic)
+        ?.children.find(
+          (child) => child instanceof RenderablePrimitive && child.idFromMessage() === id,
+        );
+      if (!(primitive instanceof RenderablePrimitive)) {
+        throw new Error(`找不到实体 ${id}`);
+      }
+      return primitive;
+    }
+
+    function expectLayer(primitive: RenderablePrimitive, mask: number) {
+      primitive.traverse((node) => {
+        expect(node.layers.mask).toBe(mask);
+      });
+    }
+
+    it("仅重排、线段扩容或删除其他实体时保留选中目标", () => {
+      send(["a", "b"]);
+      const a = find("a");
+      renderer.setSelectedRenderable({ renderable: find("b") });
+      renderer.setSelectedRenderable({ renderable: a });
+      const onSelection = jest.fn();
+      renderer.on("selectedRenderable", onSelection);
+
+      send(["b", "a"], { pointCount: 3 });
+      send(["a"], { pointCount: 3 });
+
+      expect(find("a")).toBe(a);
+      expectLayer(a, 2);
+      expect(onSelection).not.toHaveBeenCalled();
+    });
+
+    it("障碍物方框扩容后新网格继承选中层", () => {
+      send(["a"], { cubeCount: 1 });
+      const a = find("a");
+      renderer.setSelectedRenderable({ renderable: a });
+
+      send(["a"], { cubeCount: 20 });
+
+      expect(find("a")).toBe(a);
+      expectLayer(a, 2);
+    });
+
+    it("选中实体被替换时先取消选择，再将对象分配给新 ID", () => {
+      send(["a", "b"]);
+      const a = find("a");
+      const changes: (string | number | undefined)[] = [];
+      renderer.on("selectedRenderable", (picked) =>
+        changes.push(picked?.renderable.idFromMessage()),
+      );
+      renderer.setSelectedRenderable({ renderable: a });
+      const renderFrame = jest.spyOn(renderer, "animationFrame");
+
+      send(["b", "c"]);
+
+      expect(renderFrame).toHaveBeenCalledTimes(1);
+      expect(changes).toStrictEqual(["a", undefined]);
+      expect(find("c")).toBe(a);
+      expectLayer(a, 1);
+      renderer.setSelectedRenderable(undefined);
+      expect(changes).toHaveLength(2);
+    });
+
+    it.each(["清空", "过期", "跳转"])("%s 后取消选择并复原图层", (action) => {
+      send(["a"]);
+      const a = find("a");
+      renderer.setSelectedRenderable({ renderable: a });
+      const onSelection = jest.fn();
+      renderer.on("selectedRenderable", onSelection);
+
+      if (action === "跳转") {
+        renderer.handleSeek(1_000_000_000n);
+      } else if (action === "过期") {
+        renderer.setCurrentTime(1_000_000_001n);
+      } else {
+        send([]);
+      }
+      renderer.animationFrame();
+
+      expect(onSelection).toHaveBeenCalledTimes(1);
+      expect(onSelection).toHaveBeenCalledWith(undefined, renderer);
+      expectLayer(a, 1);
+    });
   });
 
   it("sets and clears selected renderable", () => {
@@ -2134,7 +2262,7 @@ describe("Renderer.handleAllFramesMessages behavior", () => {
     renderer.handleAllFramesMessages(messages);
     renderer.animationFrame();
     renderer.setCurrentTime(1_000_000_000n);
-    renderer.handleSeek(2_000_000_000n, messages);
+    renderer.handleSeek(2_000_000_000n);
     const batches = jest.spyOn(renderer, "addMessageEventBatch");
     renderer.handleAllFramesMessages(messages);
     expect(batches.mock.calls.flatMap(([batch]) => batch)).toContain(nearFirst);

@@ -82,6 +82,7 @@ import { ImageMode } from "./renderables/ImageMode/ImageMode";
 import { MeasurementTool } from "./renderables/MeasurementTool";
 import { PublishClickTool } from "./renderables/PublishClickTool";
 import { MarkerPool } from "./renderables/markers/MarkerPool";
+import { RenderablePrimitive } from "./renderables/primitives/RenderablePrimitive";
 import {
   Header,
   MarkerArray,
@@ -1174,9 +1175,23 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
       return;
     }
 
+    this.#updateSelection(selection);
+    if (!this.debugPicking) {
+      this.animationFrame();
+    }
+  }
+
+  #onSelectedPrimitiveRemoved = (): void => {
+    // 删除可能发生在帧处理中或跳转清场时。入池前同步撤销选择，不在这里重入渲染。
+    this.#updateSelection(undefined);
+  };
+
+  #updateSelection(selection: PickedRenderable | undefined): void {
     const prevSelected = this.#selectedRenderable;
     if (prevSelected) {
-      // Deselect the previously selected renderable
+      if (prevSelected.renderable instanceof RenderablePrimitive) {
+        prevSelected.renderable.removeEventListener("removed", this.#onSelectedPrimitiveRemoved);
+      }
       deselectObject(prevSelected.renderable);
       log.debug(`Deselected ${prevSelected.renderable.id} (${prevSelected.renderable.name})`);
     }
@@ -1184,7 +1199,9 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     this.#selectedRenderable = selection;
 
     if (selection) {
-      // Select the newly selected renderable
+      if (selection.renderable instanceof RenderablePrimitive) {
+        selection.renderable.addEventListener("removed", this.#onSelectedPrimitiveRemoved);
+      }
       selectObject(selection.renderable);
       log.debug(
         `Selected ${selection.renderable.id} (${selection.renderable.name}) (instance=${selection.instanceIndex})`,
@@ -1193,10 +1210,6 @@ export class Renderer extends EventEmitter<RendererEvents> implements IRenderer 
     }
 
     this.emit("selectedRenderable", selection, this);
-
-    if (!this.debugPicking) {
-      this.animationFrame();
-    }
   }
 
   private queueByKey(

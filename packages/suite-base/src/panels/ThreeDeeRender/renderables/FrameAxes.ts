@@ -26,6 +26,7 @@ import { BaseUserData, Renderable } from "../Renderable";
 import { SceneExtension } from "../SceneExtension";
 import { SettingsTreeEntry } from "../SettingsManager";
 import { getLuminance, stringToRgb } from "../color";
+import { MAX_TRANSFORM_MESSAGES, TRANSFORM_PRELOAD_UPPER_LIMIT } from "../constants";
 import { BaseSettings, fieldSize, PRECISION_DEGREES, PRECISION_DISTANCE } from "../settings";
 import { CoordinateFrame, Duration, makePose, MAX_DURATION, Transform } from "../transforms";
 import { Axis, AXIS_LENGTH } from "./Axis";
@@ -209,9 +210,9 @@ export class FrameAxes extends SceneExtension<FrameAxisRenderable> {
             label: t("threeDee:maxPreloadMessages"),
             input: "number",
             min: 1000,
-            max: 50000,
+            max: TRANSFORM_PRELOAD_UPPER_LIMIT,
             step: 1000,
-            value: config.scene.transforms?.maxPreloadMessages ?? 10000,
+            value: config.scene.transforms?.maxPreloadMessages ?? MAX_TRANSFORM_MESSAGES,
             tooltip: t("threeDee:maxPreloadMessagesTooltip"),
             disabled: !(config.scene.transforms?.enablePreloading ?? false),
           },

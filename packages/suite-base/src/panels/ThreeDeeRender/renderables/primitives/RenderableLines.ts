@@ -23,30 +23,31 @@ import { LayerSettingsEntity } from "../../settings";
 
 const tempRgba = makeRgba();
 
+// 每段线的交错缓冲依次存放起点和终点的三维坐标。
+const POSITION_FLOATS_PER_SEGMENT = 6;
+
 export class RenderableLines extends RenderablePrimitive {
-  #lines: LinePrimitiveRenderable[] = [];
+  #lines: (LinePrimitiveRenderable | undefined)[] = [];
+  #previousLineCount = 0;
   public constructor(renderer: IRenderer) {
     super("", renderer);
   }
 
   #updateLines(lines: LinePrimitive[]) {
-    this.clear();
-
-    let idx = 0;
-    for (idx; idx < lines.length; idx++) {
-      const primitive = lines[idx]!;
-      if (primitive.points.length === 0) {
+    // 只检查前后两帧涉及的槽位，保留暂时移除的图元供下一帧复用。
+    const count = Math.max(this.#previousLineCount, lines.length);
+    for (let idx = 0; idx < count; idx++) {
+      const primitive = lines[idx];
+      let lineRenderable = this.#lines[idx];
+      if (primitive == undefined || primitive.points.length === 0) {
+        lineRenderable?.removeFromParent();
         continue;
       }
-      let lineRenderable = this.#lines[idx];
       if (lineRenderable == undefined) {
-        lineRenderable = new LinePrimitiveRenderable(primitive, this.renderer.input.canvasSize);
-        this.#lines.push(lineRenderable);
+        lineRenderable = new LinePrimitiveRenderable(this.renderer.input.canvasSize);
+        this.#lines[idx] = lineRenderable;
       }
-      lineRenderable.setPrimitive(primitive);
-      lineRenderable.setSettings(this.userData.settings);
-
-      lineRenderable.update();
+      lineRenderable.update(primitive, this.userData.settings.color);
 
       lineRenderable.position.set(
         primitive.pose.position.x,
@@ -59,17 +60,24 @@ export class RenderableLines extends RenderablePrimitive {
         primitive.pose.orientation.z,
         primitive.pose.orientation.w,
       );
-      this.add(lineRenderable);
+      if (lineRenderable.parent !== this) {
+        this.add(lineRenderable);
+      }
     }
+    this.#previousLineCount = lines.length;
   }
 
   public override dispose(): void {
+    // 前导空图元会形成稀疏数组。
     for (const line of this.#lines) {
-      line.dispose();
-      line.removeFromParent();
+      if (line != undefined) {
+        line.dispose();
+        line.removeFromParent();
+      }
     }
     this.clear();
     this.#lines.length = 0;
+    this.#previousLineCount = 0;
   }
 
   public override update(
@@ -95,197 +103,223 @@ const MIN_PICKING_LINE_WIDTH_PX = 5;
 
 class LinePrimitiveRenderable extends THREE.Object3D {
   #geometry: LineSegmentsGeometry | LineGeometry | undefined;
-  #positionBuffer: Float32Array | undefined;
-  #colorBuffer: Float32Array | undefined;
+  #positionBuffer: THREE.InstancedInterleavedBuffer | undefined;
+  #colorBuffer: THREE.InstancedInterleavedBuffer | undefined;
+  #capacitySegments = 0;
 
   #material: LineMaterialWithAlphaVertex;
   #pickingMaterial: PickingMaterial;
-  #transparent: boolean = true;
   #line: LineSegments2 | Line2 | undefined;
-
-  #primitiveChanged: boolean = true;
-  #primitive?: LinePrimitive;
-
-  // Settings
-  #colorChanged: boolean = true;
-  #color: string | undefined;
-
   #lineType: LineType | undefined;
+  #primitive?: LinePrimitive;
+  #colorOverride: string | undefined;
 
-  public constructor(primitive: LinePrimitive, canvasSize: THREE.Vector2) {
+  public constructor(canvasSize: THREE.Vector2) {
     super();
-
     this.#material = new LineMaterialWithAlphaVertex({
-      worldUnits: !primitive.scale_invariant,
-      linewidth: primitive.thickness,
-      transparent: this.#transparent,
-      depthWrite: !this.#transparent,
+      transparent: true,
+      depthWrite: false,
       resolution: canvasSize.clone(),
     });
-    this.#material.lineWidth = primitive.thickness; // Fix for THREE.js type annotations
-
     this.#pickingMaterial = new PickingMaterial();
-    this.#pickingMaterial.resolution.set(canvasSize.x, canvasSize.y);
-    this.#pickingMaterial.worldUnits = !primitive.scale_invariant;
-    // make sure thin, scale_invariant lines are still pickable
+    this.#pickingMaterial.resolution.copy(canvasSize);
+  }
+
+  public update(primitive: LinePrimitive, colorOverride: string | undefined): void {
+    const layout = lineLayoutForPrimitive(primitive);
+    const { isSegments, segmentCount } = layout;
+    if (this.#line != undefined) {
+      this.#line.visible = segmentCount > 0;
+    }
+    if (segmentCount === 0) {
+      // 保留上次实际写入缓冲的内容作为比较基准，恢复可见时再应用新样式。
+      return;
+    }
+
+    const previous = this.#primitive;
+    const vertexColors = !colorOverride && primitive.colors.length > 0;
+    // 索引和拓扑同时决定位置与逐点颜色的排列，位姿由外层节点单独更新。
+    const topologyDirty =
+      previous?.type !== primitive.type ||
+      previous.points.length !== primitive.points.length ||
+      !arraysEqual(previous.indices, primitive.indices, sameNumber);
+    const geometryDirty =
+      topologyDirty || !arraysEqual(previous.points, primitive.points, linePrimitiveVecEqual);
+    const colorDirty =
+      vertexColors &&
+      (topologyDirty ||
+        !this.#material.vertexColors ||
+        !arraysEqual(previous.colors, primitive.colors, linePrimitiveColorEqual) ||
+        (primitive.colors.length < primitive.points.length &&
+          !linePrimitiveColorEqual(previous.color, primitive.color)));
+    const materialDirty =
+      previous?.thickness !== primitive.thickness ||
+      previous.scale_invariant !== primitive.scale_invariant ||
+      this.#material.vertexColors !== vertexColors ||
+      this.#colorOverride !== colorOverride ||
+      (!vertexColors &&
+        !colorOverride &&
+        !linePrimitiveColorEqual(previous.color, primitive.color));
+
+    if (geometryDirty) {
+      this.#ensureGeometry(primitive, segmentCount);
+      assert(this.#geometry, "Geometry must be initialized");
+      assert(this.#positionBuffer, "Position buffer must be initialized");
+      const positions = this.#positionBuffer.array as Float32Array;
+      writeSegmentPositions(positions, primitive, layout);
+      this.#positionBuffer.updateRange.offset = 0;
+      this.#positionBuffer.updateRange.count = segmentCount * POSITION_FLOATS_PER_SEGMENT;
+      this.#positionBuffer.needsUpdate = true;
+      this.#geometry.instanceCount = segmentCount;
+      updateLineBounds(this.#geometry, positions, segmentCount);
+    }
+
+    if (colorDirty) {
+      const colorBuffer = this.#ensureColorBuffer(layout);
+      const vertexCount = isSegments ? segmentCount * 2 : segmentCount + 1;
+      writeVertexColors(colorBuffer.array as Float32Array, primitive, vertexCount, layout);
+      colorBuffer.updateRange.offset = 0;
+      colorBuffer.updateRange.count = vertexCount * 4;
+      colorBuffer.needsUpdate = true;
+    }
+
+    if (materialDirty) {
+      const singleColor = colorOverride
+        ? stringToRgba(tempRgba, colorOverride)
+        : vertexColors
+          ? undefined
+          : primitive.color;
+      this.#updateMaterial(primitive, singleColor);
+    }
+    this.#primitive = primitive;
+    this.#colorOverride = colorOverride;
+  }
+
+  #ensureGeometry(primitive: LinePrimitive, segmentCount: number): void {
+    const geometryNeedsRecreated =
+      this.#geometry == undefined ||
+      this.#lineType !== primitive.type ||
+      this.#capacitySegments < segmentCount;
+    if (!geometryNeedsRecreated) {
+      return;
+    }
+
+    if (this.#geometry != undefined) {
+      this.#geometry.dispose();
+    }
+    this.#geometry = undefined;
+    this.#positionBuffer = undefined;
+    this.#colorBuffer = undefined;
+
+    if (this.#line != undefined) {
+      this.#line.removeFromParent();
+      this.#line = undefined;
+    }
+
+    const capacity =
+      this.#lineType === primitive.type
+        ? Math.max(segmentCount, Math.ceil(this.#capacitySegments * 1.5))
+        : segmentCount;
+
+    this.#lineType = primitive.type;
+    let geometry: LineSegmentsGeometry | LineGeometry;
+    let line: LineSegments2 | Line2;
+    switch (primitive.type) {
+      case LineType.LINE_STRIP:
+      case LineType.LINE_LOOP: {
+        const lineGeometry = new LineGeometry(); // separate variable to work around typescript refinement
+        geometry = lineGeometry;
+        line = new Line2(lineGeometry, this.#material);
+        break;
+      }
+      case LineType.LINE_LIST: {
+        const lineGeometry = new LineSegmentsGeometry();
+        geometry = lineGeometry;
+        line = new LineSegments2(lineGeometry, this.#material);
+        break;
+      }
+    }
+
+    const positionBuffer = new THREE.InstancedInterleavedBuffer(
+      new Float32Array(capacity * POSITION_FLOATS_PER_SEGMENT),
+      POSITION_FLOATS_PER_SEGMENT,
+      1,
+    );
+    positionBuffer.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute(
+      "instanceStart",
+      new THREE.InterleavedBufferAttribute(positionBuffer, 3, 0),
+    );
+    geometry.setAttribute(
+      "instanceEnd",
+      new THREE.InterleavedBufferAttribute(positionBuffer, 3, 3),
+    );
+
+    this.#geometry = geometry;
+    this.#positionBuffer = positionBuffer;
+    this.#capacitySegments = capacity;
+    this.#line = line;
+
+    line.userData.pickingMaterial = this.#pickingMaterial;
+    this.userData.pickingMaterial = this.#pickingMaterial;
+    line.layers.mask = this.layers.mask;
+    this.add(line);
+  }
+
+  #ensureColorBuffer(layout: LineLayout): THREE.InstancedInterleavedBuffer {
+    if (this.#colorBuffer != undefined) {
+      return this.#colorBuffer;
+    }
+    const geometry = this.#geometry;
+    assert(geometry, "Geometry must be initialized");
+
+    const stride = layout.isSegments ? 8 : 4;
+    const colorCount = layout.isSegments ? this.#capacitySegments * 2 : this.#capacitySegments + 1;
+    const colorBuffer = new THREE.InstancedInterleavedBuffer(
+      new Float32Array(colorCount * 4),
+      stride,
+      1,
+    );
+    colorBuffer.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute(
+      "instanceColorStart",
+      new THREE.InterleavedBufferAttribute(colorBuffer, 4, 0),
+    );
+    geometry.setAttribute(
+      "instanceColorEnd",
+      new THREE.InterleavedBufferAttribute(colorBuffer, 4, 4),
+    );
+    this.#colorBuffer = colorBuffer;
+    return colorBuffer;
+  }
+
+  #updateMaterial(primitive: LinePrimitive, singleColor: LinePrimitive["color"] | undefined): void {
+    const vertexColors = singleColor == undefined;
+    const worldUnits = !primitive.scale_invariant;
+    const material = this.#material;
+    if (material.worldUnits !== worldUnits || material.vertexColors !== vertexColors) {
+      material.worldUnits = worldUnits;
+      material.vertexColors = vertexColors;
+      material.needsUpdate = true;
+    }
+    material.lineWidth = primitive.thickness;
+    const color = material.color as THREE.Color;
+    if (vertexColors) {
+      color.setRGB(1, 1, 1);
+      material.setOpacity(1);
+    } else {
+      rgbToThreeColor(color, singleColor);
+      material.setOpacity(singleColor.a);
+    }
+
+    if (this.#pickingMaterial.worldUnits !== worldUnits) {
+      this.#pickingMaterial.worldUnits = worldUnits;
+      this.#pickingMaterial.needsUpdate = true;
+    }
     this.#pickingMaterial.lineWidth = primitive.scale_invariant
       ? Math.max(primitive.thickness, MIN_PICKING_LINE_WIDTH_PX)
       : primitive.thickness;
-    this.#pickingMaterial.needsUpdate = true;
-  }
-
-  public setSettings(settings: LayerSettingsEntity): void {
-    this.#colorChanged ||= this.#color !== settings.color;
-    this.#color = settings.color;
-  }
-
-  public setPrimitive(primitive: LinePrimitive): void {
-    this.#primitiveChanged ||= this.#primitive !== primitive;
-    this.#primitive = primitive;
-  }
-
-  public update(): void {
-    if (this.#primitive == undefined) {
-      this.visible = false;
-      return;
-    }
-    this.visible = true;
-    const isLoop = this.#primitive.type === LineType.LINE_LOOP;
-    const isSegments = this.#primitive.type === LineType.LINE_LIST;
-    const useIndices = this.#primitive.indices.length > 0;
-
-    const numVertices =
-      (useIndices ? this.#primitive.indices.length : this.#primitive.points.length) +
-      (isLoop ? 1 : 0);
-    const necessaryPositionBufferSize = numVertices * 3;
-
-    if (this.#primitiveChanged) {
-      const geometryNeedsRecreated =
-        this.#geometry == undefined ||
-        this.#lineType !== this.#primitive.type ||
-        !this.#positionBuffer ||
-        this.#positionBuffer.length < necessaryPositionBufferSize;
-      if (geometryNeedsRecreated) {
-        if (this.#geometry != undefined) {
-          this.#geometry.dispose();
-          this.#positionBuffer = undefined;
-          this.#colorBuffer = undefined;
-        }
-        if (this.#line != undefined) {
-          this.#line.removeFromParent();
-        }
-
-        this.#lineType = this.#primitive.type;
-        switch (this.#primitive.type) {
-          case LineType.LINE_STRIP:
-          case LineType.LINE_LOOP: {
-            const lineGeometry = new LineGeometry(); // separate variable to work around typescript refinement
-            this.#geometry = lineGeometry;
-            this.#positionBuffer = new Float32Array(necessaryPositionBufferSize);
-            this.#line = new Line2(lineGeometry, this.#material);
-            break;
-          }
-          case LineType.LINE_LIST: {
-            this.#geometry = new LineSegmentsGeometry();
-            this.#positionBuffer = new Float32Array(necessaryPositionBufferSize);
-            this.#line = new LineSegments2(this.#geometry, this.#material);
-            break;
-          }
-        }
-        this.#line.userData.pickingMaterial = this.#pickingMaterial;
-        this.userData.pickingMaterial = this.#pickingMaterial;
-        this.add(this.#line);
-      }
-
-      assert(this.#positionBuffer, "Position buffer must be initialized");
-      assert(this.#geometry, "Geometry must be initialized");
-
-      // Set an explicit instance count, because three.js ignores attribute offsets when
-      // automatically computing the instance count (and results differ across browsers because they
-      // depend on the key iteration order, since three.js derives the count from the first
-      // instanced interleaved attribute it sees).
-      // this represent the number of _lines_ to render
-      this.#geometry.instanceCount = isSegments ? numVertices >>> 1 : Math.max(numVertices - 1, 0);
-
-      if (useIndices) {
-        serializePositionsWithIndices(this.#positionBuffer, this.#primitive);
-      } else {
-        serializePositions(this.#positionBuffer, this.#primitive);
-      }
-
-      // setPosition requires the position array to be >= 6 length or else it will error
-      // we skip primitives with empty points before calling this function
-      this.#geometry.setPositions(this.#positionBuffer);
-    }
-
-    if (this.#colorChanged || this.#primitiveChanged) {
-      const singleColor = this.#color
-        ? stringToRgba(tempRgba, this.#color)
-        : this.#primitive.colors.length === 0
-          ? this.#primitive.color
-          : undefined;
-
-      if (singleColor == undefined) {
-        assert(this.#geometry, "Line Group geometry must exist");
-        this.#material.color.setRGB(1, 1, 1);
-
-        const necessaryColorBufferSize = numVertices * 4;
-
-        if (this.#colorBuffer == undefined || this.#colorBuffer.length < necessaryColorBufferSize) {
-          this.#colorBuffer = new Float32Array(necessaryColorBufferSize);
-        }
-        this.#material.vertexColors = true;
-        (this.#material.color as THREE.Color).setRGB(1, 1, 1); // any non-white color will tint the vertex colors
-        this.#material.opacity = 1;
-        this.#material.uniforms.opacity!.value = 1;
-        if (useIndices) {
-          serializeColorsWithIndices(this.#colorBuffer, this.#primitive);
-        } else {
-          serializeColors(this.#colorBuffer, this.#primitive);
-        }
-        const instanceColorBuffer = new THREE.InstancedInterleavedBuffer(
-          this.#colorBuffer,
-          isSegments ? 8 : 4,
-          1,
-        );
-        this.#geometry.setAttribute(
-          "instanceColorStart",
-          new THREE.InterleavedBufferAttribute(instanceColorBuffer, 4, 0),
-        );
-        this.#geometry.setAttribute(
-          "instanceColorEnd",
-          new THREE.InterleavedBufferAttribute(instanceColorBuffer, 4, 4),
-        );
-      } else {
-        this.#material.vertexColors = false;
-        const color = this.#material.color as THREE.Color;
-        rgbToThreeColor(color, singleColor);
-        this.#material.setOpacity(singleColor.a);
-      }
-
-      this.#updateMaterial();
-    }
-
-    this.#primitiveChanged = false;
-    this.#colorChanged = false;
-  }
-
-  #updateMaterial() {
-    if (this.#primitive == undefined) {
-      return;
-    }
-    this.#material.lineWidth = this.#primitive.thickness;
-    this.#material.transparent = this.#transparent;
-    this.#material.worldUnits = !this.#primitive.scale_invariant;
-    this.#material.needsUpdate = true;
-
-    this.#pickingMaterial.worldUnits = !this.#primitive.scale_invariant;
-    // make sure thin, scale invariant lines are still pickable
-    this.#pickingMaterial.lineWidth = this.#primitive.scale_invariant
-      ? Math.max(this.#primitive.thickness, MIN_PICKING_LINE_WIDTH_PX)
-      : this.#primitive.thickness;
     this.#pickingMaterial.uniformsNeedUpdate = true;
-    this.#pickingMaterial.needsUpdate = true;
   }
 
   public dispose(): void {
@@ -293,88 +327,171 @@ class LinePrimitiveRenderable extends THREE.Object3D {
     this.#geometry?.dispose();
     this.#material.dispose();
     this.#pickingMaterial.dispose();
+    this.#positionBuffer = undefined;
+    this.#colorBuffer = undefined;
+    this.#geometry = undefined;
+    this.#line = undefined;
   }
 }
 
-function serializePositions(positionsOut: Float32Array, primitive: LinePrimitive): void {
-  let i = 0;
-  assert(
-    positionsOut.length >= primitive.points.length * 3,
-    `positionsOut must have a length (${positionsOut.length})  >= to primitive.points.length (${primitive.points.length}) * 3`,
-  );
-  for (const { x, y, z } of primitive.points) {
-    positionsOut[i++] = x;
-    positionsOut[i++] = y;
-    positionsOut[i++] = z;
-  }
+function sameNumber(a: number, b: number): boolean {
+  return a === b || (Number.isNaN(a) && Number.isNaN(b));
+}
 
+function linePrimitiveVecEqual(
+  a: { x: number; y: number; z: number },
+  b: { x: number; y: number; z: number },
+): boolean {
+  return sameNumber(a.x, b.x) && sameNumber(a.y, b.y) && sameNumber(a.z, b.z);
+}
+
+function linePrimitiveColorEqual(
+  a: { r: number; g: number; b: number; a: number },
+  b: { r: number; g: number; b: number; a: number },
+): boolean {
+  return (
+    sameNumber(a.r, b.r) && sameNumber(a.g, b.g) && sameNumber(a.b, b.b) && sameNumber(a.a, b.a)
+  );
+}
+
+function arraysEqual<T>(
+  a: readonly T[],
+  b: readonly T[],
+  equal: (left: T, right: T) => boolean,
+): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (!equal(a[i]!, b[i]!)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+type LineLayout = {
+  isLoop: boolean;
+  isSegments: boolean;
+  useIndices: boolean;
+  sequenceLength: number;
+  segmentCount: number;
+};
+
+function lineLayoutForPrimitive(primitive: LinePrimitive): LineLayout {
   const isLoop = primitive.type === LineType.LINE_LOOP;
-  if (isLoop && positionsOut.length > 3) {
-    positionsOut.copyWithin(i, 0, 3);
+  const isSegments = primitive.type === LineType.LINE_LIST;
+  const useIndices = primitive.indices.length > 0;
+  const sequenceLength = useIndices ? primitive.indices.length : primitive.points.length;
+  const segmentCount = isSegments
+    ? Math.floor(sequenceLength / 2)
+    : isLoop
+      ? sequenceLength
+      : Math.max(sequenceLength - 1, 0);
+  return { isLoop, isSegments, useIndices, sequenceLength, segmentCount };
+}
+
+function sequenceIndex(primitive: LinePrimitive, index: number, layout: LineLayout): number {
+  const wrapped = layout.isLoop && index === layout.sequenceLength ? 0 : index;
+  return layout.useIndices ? primitive.indices[wrapped]! : wrapped;
+}
+
+function writeSegmentPositions(
+  positions: Float32Array,
+  primitive: LinePrimitive,
+  layout: LineLayout,
+): void {
+  let offset = 0;
+  for (let i = 0; i < layout.segmentCount; i++) {
+    const startIndex = layout.isSegments ? i * 2 : i;
+    const start = primitive.points[sequenceIndex(primitive, startIndex, layout)];
+    const end = primitive.points[sequenceIndex(primitive, startIndex + 1, layout)];
+    assert(start != undefined, "Line start point must exist");
+    assert(end != undefined, "Line end point must exist");
+    positions[offset++] = start.x;
+    positions[offset++] = start.y;
+    positions[offset++] = start.z;
+    positions[offset++] = end.x;
+    positions[offset++] = end.y;
+    positions[offset++] = end.z;
   }
 }
 
-function serializePositionsWithIndices(positionsOut: Float32Array, primitive: LinePrimitive): void {
-  const indices = primitive.indices;
-  assert(
-    positionsOut.length >= primitive.indices.length * 3,
-    `positionsOut must have a length (${positionsOut.length})  >= to primitive.indices.length (${primitive.indices.length}) * 3`,
-  );
-  let i = 0;
-  for (const idx of indices) {
-    const { x, y, z } = primitive.points[idx]!;
-    positionsOut[i++] = x;
-    positionsOut[i++] = y;
-    positionsOut[i++] = z;
-  }
-
-  const isLoop = primitive.type === LineType.LINE_LOOP;
-  if (isLoop && positionsOut.length > 3) {
-    positionsOut.copyWithin(i, 0, 3);
+function writeVertexColors(
+  colorsOut: Float32Array,
+  primitive: LinePrimitive,
+  vertexCount: number,
+  layout: LineLayout,
+): void {
+  let offset = 0;
+  for (let i = 0; i < vertexCount; i++) {
+    const colorIndex = sequenceIndex(primitive, i, layout);
+    const color = primitive.colors[colorIndex] ?? primitive.color;
+    colorsOut[offset++] = SRGBToLinear(color.r);
+    colorsOut[offset++] = SRGBToLinear(color.g);
+    colorsOut[offset++] = SRGBToLinear(color.b);
+    colorsOut[offset++] = color.a;
   }
 }
 
-function serializeColors(colorsOut: Float32Array, primitive: LinePrimitive): void {
-  assert(
-    colorsOut.length >= primitive.colors.length * 4,
-    `colorsOut buffer must have a length (${colorsOut.length}) >= to the primitive.colors.length (${primitive.colors.length}) * 4`,
-  );
-  assert(primitive.colors.length > 0, "invariant: expected not to be using vertex colors");
-  let i = 0;
-  for (const { r, g, b, a } of primitive.colors) {
-    colorsOut[i++] = SRGBToLinear(r);
-    colorsOut[i++] = SRGBToLinear(g);
-    colorsOut[i++] = SRGBToLinear(b);
-    colorsOut[i++] = a;
-  }
+function updateLineBounds(
+  geometry: LineSegmentsGeometry | LineGeometry,
+  positions: Float32Array,
+  segmentCount: number,
+): void {
+  const box = geometry.boundingBox ?? new THREE.Box3();
+  const sphere = geometry.boundingSphere ?? new THREE.Sphere();
 
-  const isLoop = primitive.type === LineType.LINE_LOOP;
-  if (isLoop && colorsOut.length > 4) {
-    colorsOut.copyWithin(i, 0, 4);
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  const usedFloats = segmentCount * POSITION_FLOATS_PER_SEGMENT;
+  for (let i = 0; i < usedFloats; i += 3) {
+    const x = positions[i]!;
+    const y = positions[i + 1]!;
+    const z = positions[i + 2]!;
+    if (x < minX) {
+      minX = x;
+    }
+    if (y < minY) {
+      minY = y;
+    }
+    if (z < minZ) {
+      minZ = z;
+    }
+    if (x > maxX) {
+      maxX = x;
+    }
+    if (y > maxY) {
+      maxY = y;
+    }
+    if (z > maxZ) {
+      maxZ = z;
+    }
   }
-}
+  box.min.set(minX, minY, minZ);
+  box.max.set(maxX, maxY, maxZ);
+  geometry.boundingBox = box;
 
-function serializeColorsWithIndices(colorsOut: Float32Array, primitive: LinePrimitive): void {
-  const indices = primitive.indices;
-  assert(indices.length > 0, "Indices must have length");
-  assert(
-    colorsOut.length >= indices.length * 4,
-    `colorsOut buffer must have a length (${colorsOut.length}) >= to primitive.indices.length (${primitive.indices.length}) * 4`,
-  );
-  assert(primitive.colors.length > 0, "Invariant: expected not to be using vertex colors");
-
-  let i = 0;
-  for (const idx of indices) {
-    const { r, g, b, a } = primitive.colors[idx]!;
-    colorsOut[i++] = SRGBToLinear(r);
-    colorsOut[i++] = SRGBToLinear(g);
-    colorsOut[i++] = SRGBToLinear(b);
-    colorsOut[i++] = a;
+  box.getCenter(sphere.center);
+  let maxRadiusSq = 0;
+  for (let i = 0; i < usedFloats; i += 3) {
+    const dx = positions[i]! - sphere.center.x;
+    const dy = positions[i + 1]! - sphere.center.y;
+    const dz = positions[i + 2]! - sphere.center.z;
+    const radiusSq = dx * dx + dy * dy + dz * dz;
+    if (radiusSq > maxRadiusSq) {
+      maxRadiusSq = radiusSq;
+    }
   }
-  const isLoop = primitive.type === LineType.LINE_LOOP;
-  if (isLoop && colorsOut.length > 4) {
-    colorsOut.copyWithin(i, 0, 4);
-  }
+  sphere.radius = Math.sqrt(maxRadiusSq);
+  geometry.boundingSphere = sphere;
 }
 
 class PickingMaterial extends LineMaterialWithAlphaVertex {

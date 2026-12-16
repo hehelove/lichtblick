@@ -6,10 +6,15 @@
 import "@testing-library/jest-dom";
 
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { Object3D } from "three";
 
 import ThemeProvider from "@lichtblick/suite-base/theme/ThemeProvider";
 
+import type { IRenderer } from "./IRenderer";
+import type { SelectionObject } from "./Interactions";
 import { RendererOverlay } from "./RendererOverlay";
+import { makeSceneEntity } from "./builders/sceneEntity";
+import { RenderablePrimitive } from "./renderables/primitives/RenderablePrimitive";
 
 let mockLastHoverTooltipProps: any = undefined;
 let mockHoverTooltipRenderCount = 0;
@@ -28,8 +33,13 @@ jest.mock("./Interactions/HoverTooltip", () => {
 jest.mock("./Interactions", () => {
   return {
     __esModule: true,
-    InteractionContextMenu: () => undefined,
-    Interactions: () => undefined,
+    InteractionContextMenu: () => <div data-testid="selection-menu" />,
+    Interactions: ({ selectedObject }: { selectedObject?: SelectionObject }) =>
+      selectedObject != undefined ? (
+        <div data-testid="selection-details">
+          {JSON.stringify(selectedObject.object.interactionData?.originalMessage)}
+        </div>
+      ) : undefined,
   };
 });
 
@@ -123,6 +133,69 @@ describe("<RendererOverlay /> hover wiring", () => {
       </ThemeProvider>,
     );
   }
+
+  it("渲染器取消选中后，详情面板不再显示已回收的实体", () => {
+    const selection = { renderable: { topic: "/map", details: () => ({ id: "a" }) } };
+    renderOverlay(document.createElement("canvas"));
+    act(() => {
+      mockRendererEventCallbacks.get("renderablesClicked")?.([selection], { x: 1, y: 1 });
+    });
+    expect(mockRenderer.setSelectedRenderable).toHaveBeenCalledWith(selection);
+
+    act(() => {
+      mockRendererEventCallbacks.get("selectedRenderable")?.(selection);
+    });
+    expect(screen.getByTestId("selection-details")).toBeInTheDocument();
+    act(() => {
+      mockRendererEventCallbacks.get("selectedRenderable")?.(undefined);
+    });
+    expect(screen.queryByTestId("selection-details")).not.toBeInTheDocument();
+  });
+
+  it("同一实体收到新决策后更新详情，移除和复用发生在同一帧时保持未选中", () => {
+    const renderable = new RenderablePrimitive("a", mockRenderer as unknown as IRenderer);
+    const entity = (id: string, value: string) =>
+      makeSceneEntity({ id, metadata: [{ key: "decision", value }] });
+    renderable.userData.entity = entity("a", "yield");
+    renderOverlay(document.createElement("canvas"));
+    act(() => {
+      mockRendererEventCallbacks.get("selectedRenderable")?.({ renderable });
+    });
+    expect(screen.getByTestId("selection-details")).toHaveTextContent("yield");
+
+    act(() => {
+      renderable.userData.entity = entity("a", "overtake");
+      mockRendererEventCallbacks.get("endFrame")?.();
+    });
+    expect(screen.getByTestId("selection-details")).toHaveTextContent("overtake");
+    expect(mockRenderer.setSelectedRenderable).not.toHaveBeenCalled();
+
+    act(() => {
+      mockRendererEventCallbacks.get("selectedRenderable")?.(undefined);
+      renderable.userData.entity = entity("c", "yield");
+      mockRendererEventCallbacks.get("endFrame")?.();
+    });
+    expect(screen.queryByTestId("selection-details")).not.toBeInTheDocument();
+  });
+
+  it("重叠目标中的候选被移除时关闭菜单，防止选中复用对象", () => {
+    const parent = new Object3D();
+    const a = new Object3D();
+    const b = new Object3D();
+    parent.add(a, b);
+    renderOverlay(document.createElement("canvas"));
+    act(() => {
+      mockRendererEventCallbacks.get("renderablesClicked")?.(
+        [{ renderable: a }, { renderable: b }],
+        { x: 1, y: 1 },
+      );
+    });
+    expect(screen.getByTestId("selection-menu")).toBeInTheDocument();
+    act(() => {
+      parent.remove(a);
+    });
+    expect(screen.queryByTestId("selection-menu")).not.toBeInTheDocument();
+  });
 
   it("maps hovered selections into HoverTooltip entities and absolute client position", async () => {
     const canvas = document.createElement("canvas");

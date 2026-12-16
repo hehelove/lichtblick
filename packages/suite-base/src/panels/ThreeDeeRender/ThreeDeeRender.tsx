@@ -33,6 +33,7 @@ import {
   DEFAULT_FOLLOW_MODE,
   PANEL_STYLE,
   MAX_TRANSFORM_MESSAGES,
+  TRANSFORM_PRELOAD_UPPER_LIMIT,
 } from "@lichtblick/suite-base/panels/ThreeDeeRender/constants";
 import {
   FRAME_TRANSFORM_DATATYPES,
@@ -79,6 +80,21 @@ const TRANSFORM_TOPIC_SCHEMAS = new Set<string>([
 ]);
 
 const log = Logger.getLogger(__filename);
+
+function transformPreloadLimit(value: number | undefined): number {
+  // 导入的布局可能绕过设置面板校验。保留旧布局中的小额度，截断小数后才能设置数组长度。
+  if (value == undefined || !Number.isFinite(value) || value < 1) {
+    return MAX_TRANSFORM_MESSAGES;
+  }
+  return Math.min(Math.trunc(value), TRANSFORM_PRELOAD_UPPER_LIMIT);
+}
+
+function withoutOriginalMessageEvent(event: MessageEvent): MessageEvent {
+  if (event.originalMessageEvent == undefined) {
+    return event;
+  }
+  return { ...event, originalMessageEvent: undefined };
+}
 
 /**
  * A panel that renders a 3D scene. This is a thin wrapper around a `Renderer` instance.
@@ -320,11 +336,17 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
   useRendererEvent("configChange", updateConfig, renderer);
 
   // Write to a global variable when the current selection changes
+  const previousSelectionVariable = useRef<string | undefined>(undefined);
   const updateSelectedRenderable = useCallback(
     (selection: PickedRenderable | undefined) => {
       const id = selection?.renderable.idFromMessage();
       const customVariable = selection?.renderable.selectedIdVariable();
-      if (customVariable) {
+      const previous = previousSelectionVariable.current;
+      if (previous && previous !== customVariable && previous !== SELECTED_ID_VARIABLE) {
+        context.setVariable(previous, undefined);
+      }
+      previousSelectionVariable.current = customVariable;
+      if (customVariable && customVariable !== SELECTED_ID_VARIABLE) {
         context.setVariable(customVariable, id);
       }
       context.setVariable(SELECTED_ID_VARIABLE, id);
@@ -430,6 +452,7 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     [topics],
   );
   const isPreloadingEnabled = config.scene.transforms?.enablePreloading === true;
+  const maxMessages = transformPreloadLimit(config.scene.transforms?.maxPreloadMessages);
   const topicsToSynchronize = useMemo(
     () => synchronizedTopics(config, topics, interfaceMode),
     [config, interfaceMode, topics],
@@ -525,11 +548,10 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
   // Subscribe to eligible and enabled topics for range messages
   useLayoutEffect(() => {
     const transformTopics = transformTopicsToPreload;
-    const maxMessages: number =
-      config.scene.transforms?.maxPreloadMessages ?? MAX_TRANSFORM_MESSAGES;
+    const subscribeMessageRange = context.subscribeMessageRange;
 
     // Exit if preloading is disabled
-    if (!isPreloadingEnabled || transformTopics.length === 0) {
+    if (!isPreloadingEnabled || transformTopics.length === 0 || !subscribeMessageRange) {
       setAllFrames([]);
       setIsLoadingTransforms(false);
       setLoadedTransformCount(0);
@@ -540,75 +562,68 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     setLoadedTransformCount(0);
 
     const messageBuffer: MessageEvent[] = [];
-    const unsubscriptions: (() => void)[] = [];
-    const subscriptionPromises: Promise<void>[] = [];
+    let cancelled = false;
+    const pending = new Set(transformTopics);
+    let lastUpdateTime = 0;
+    const UPDATE_DEBOUNCE_MS = 50;
 
-    // Use ref to avoid closure issues in async loop
-    const lastUpdateTimeRef = { current: 0 };
-    const UPDATE_DEBOUNCE_MS = 50; // Update UI every 50ms during loading
-
-    const updateAllFrames = (options?: { isComplete?: boolean }) => {
+    const updateAllFrames = () => {
       if (messageBuffer.length === 0) {
         setIsLoadingTransforms(false);
         return;
       }
 
-      // Sort and trim messages
+      // 多个话题的批次可能交错到达。排序后原地截断，避免闭包长期保留超额消息。
       messageBuffer.sort((a, b) => compare(a.receiveTime, b.receiveTime));
-      const trimmedMessages =
-        messageBuffer.length > maxMessages ? messageBuffer.slice(0, maxMessages) : messageBuffer;
+      if (messageBuffer.length > maxMessages) {
+        messageBuffer.length = maxMessages;
+      }
 
-      setAllFrames([...trimmedMessages]);
-      setLoadedTransformCount(trimmedMessages.length);
-      setIsLoadingTransforms(options?.isComplete !== true);
+      setAllFrames([...messageBuffer]);
+      setLoadedTransformCount(messageBuffer.length);
+      setIsLoadingTransforms(pending.size > 0);
     };
 
-    for (const topic of transformTopics) {
-      const promise = new Promise<void>((resolve) => {
-        const unsubscribe = context.subscribeMessageRange?.({
-          topic: topic.topic,
-          convertTo: topic.convertTo,
-          onNewRangeIterator: async (batchIterator) => {
+    const unsubscriptions = transformTopics.map((topic) =>
+      subscribeMessageRange({
+        topic: topic.topic,
+        convertTo: topic.convertTo,
+        onNewRangeIterator: async (batchIterator) => {
+          try {
             for await (const batch of batchIterator) {
+              if (cancelled) {
+                break;
+              }
               if (batch.length > 0) {
-                messageBuffer.push(...batch);
+                for (const event of batch) {
+                  // 预加载仅使用转换后的坐标变换，避免长期引用完整的原始消息。
+                  messageBuffer.push(withoutOriginalMessageEvent(event));
+                }
 
-                // Progressive update: update UI periodically during loading
                 const now = Date.now();
-                if (now - lastUpdateTimeRef.current > UPDATE_DEBOUNCE_MS) {
+                if (now - lastUpdateTime > UPDATE_DEBOUNCE_MS) {
                   updateAllFrames();
-                  lastUpdateTimeRef.current = now;
+                  lastUpdateTime = now;
                 }
               }
             }
-            resolve();
-          },
-        });
-        if (unsubscribe) {
-          unsubscriptions.push(unsubscribe);
-        }
-      });
-      subscriptionPromises.push(promise);
-    }
-
-    // Final update after all topics complete
-    void Promise.all(subscriptionPromises).then(() => {
-      updateAllFrames({ isComplete: true });
-    });
+          } finally {
+            pending.delete(topic);
+            if (!cancelled && pending.size === 0) {
+              updateAllFrames();
+            }
+          }
+        },
+      }),
+    );
 
     return () => {
+      cancelled = true;
       for (const unsubscribe of unsubscriptions) {
         unsubscribe();
       }
     };
-    // in this case context is static, we're just using it to subscribe
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    config.scene.transforms?.enablePreloading,
-    config.scene.transforms?.maxPreloadMessages,
-    transformTopicsToPreload,
-    reloadPreloadTrigger,
-  ]);
+  }, [context, isPreloadingEnabled, maxMessages, transformTopicsToPreload, reloadPreloadTrigger]);
 
   // Establish a connection to the message pipeline with context.watch and context.onRender
   useLayoutEffect(() => {
@@ -736,8 +751,18 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
     log.debug(
       `Subscribing to [${topicsToSubscribe.map((topic) => JSON.stringify(topic)).join(", ")}]`,
     );
-    context.subscribe(topicsToSubscribe);
-  }, [context, topicsToSubscribe]);
+    // 已通过范围订阅读取历史变换时，无需播放器再缓存一份。当前帧仍需接收所有变换。
+    if (!isPreloadingEnabled || !context.subscribeMessageRange) {
+      context.subscribe(topicsToSubscribe);
+      return;
+    }
+    const pipelineSubscriptions = topicsToSubscribe.map((subscription): Subscription => {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- 范围订阅仍需根据 preload 筛选话题
+      const { preload, ...currentFrame } = subscription;
+      return preload === true ? currentFrame : subscription;
+    });
+    context.subscribe(pipelineSubscriptions);
+  }, [context, isPreloadingEnabled, topicsToSubscribe]);
 
   // Keep the renderer parameters up to date
   useEffect(() => {
@@ -1077,9 +1102,8 @@ export function ThreeDeeRender(props: Readonly<ThreeDeeRenderProps>): React.JSX.
         {isLoadingTransforms && config.scene.enableStats === true && (
           <div className={classes.loadingTransforms}>
             Loading transforms: {loadedTransformCount.toLocaleString()}{" "}
-            {loadedTransformCount >=
-            (config.scene.transforms?.maxPreloadMessages ?? MAX_TRANSFORM_MESSAGES)
-              ? `(max ${(config.scene.transforms?.maxPreloadMessages ?? MAX_TRANSFORM_MESSAGES).toLocaleString()})`
+            {loadedTransformCount >= maxMessages
+              ? `(max ${maxMessages.toLocaleString()})`
               : "messages"}
           </div>
         )}

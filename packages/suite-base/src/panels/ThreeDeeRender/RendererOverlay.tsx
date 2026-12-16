@@ -5,11 +5,7 @@
 // License, v2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/
 
-import {
-  MyLocation20Regular,
-  PointScan20Filled,
-  PointScan20Regular,
-} from "@fluentui/react-icons";
+import { MyLocation20Regular, PointScan20Filled, PointScan20Regular } from "@fluentui/react-icons";
 import {
   Button,
   IconButton,
@@ -48,6 +44,7 @@ import { useRenderer, useRendererEvent } from "./RendererContext";
 import { Stats } from "./Stats";
 import { MouseEventObject } from "./camera";
 import { PublishClickType } from "./renderables/PublishClickTool";
+import { RenderablePrimitive } from "./renderables/primitives/RenderablePrimitive";
 import { InterfaceMode } from "./types";
 
 const PublishClickIcons: Record<PublishClickType, React.ReactNode> = {
@@ -217,12 +214,30 @@ export const RendererOverlay = memo(function RendererOverlayComponent(
             clientY: rect.top + cursorCoords.y,
           });
         }
-        setSelectedRenderables(selections);
-        setSelectedRenderable(selections.length === 1 ? selections[0] : undefined);
+        setSelectedRenderables(selections.length > 1 ? selections : []);
+        renderer?.setSelectedRenderable(selections.length === 1 ? selections[0] : undefined);
       },
-      [props.canvas],
+      [props.canvas, renderer],
     ),
   );
+
+  // 由渲染器统一通知点选和实体回收，避免详情面板继续指向已被复用的对象。
+  useRendererEvent("selectedRenderable", setSelectedRenderable);
+
+  useEffect(() => {
+    // 重叠目标的菜单打开期间，任一候选被回收后，原菜单中的引用都需要重新拾取。
+    const closeMenu = () => {
+      setSelectedRenderables([]);
+    };
+    for (const { renderable } of selectedRenderables) {
+      renderable.addEventListener("removed", closeMenu);
+    }
+    return () => {
+      for (const { renderable } of selectedRenderables) {
+        renderable.removeEventListener("removed", closeMenu);
+      }
+    };
+  }, [selectedRenderables]);
 
   // Track mouse position at full framerate for smooth tooltip following.
   useRendererEvent(
@@ -336,10 +351,21 @@ export const RendererOverlay = memo(function RendererOverlayComponent(
     [selectedRenderable],
   );
 
-  // Inform the Renderer when a renderable is selected
-  useEffect(() => {
-    renderer?.setSelectedRenderable(selectedRenderable);
-  }, [renderer, selectedRenderable]);
+  // 同一 ID 原位更新后，选中对象的引用不变。仅当消息更换时刷新详情，不重新拾取。
+  useRendererEvent(
+    "endFrame",
+    useCallback(() => {
+      const primitive = selectedRenderable?.renderable;
+      if (
+        primitive instanceof RenderablePrimitive &&
+        primitive.userData.entity !== selectedObject?.object.interactionData?.originalMessage
+      ) {
+        setSelectedRenderable((current) =>
+          current != undefined && current === selectedRenderable ? { ...current } : current,
+        );
+      }
+    }, [selectedObject, selectedRenderable]),
+  );
 
   const publishClickButtonRef = useRef<HTMLButtonElement>(ReactNull);
   const [publishMenuExpanded, setPublishMenuExpanded] = useState(false);
@@ -548,7 +574,7 @@ export const RendererOverlay = memo(function RendererOverlayComponent(
               ).interactionData.renderable;
               const instanceIndex = selection.instanceIndex;
               setSelectedRenderables([]);
-              setSelectedRenderable({ renderable, instanceIndex });
+              renderer?.setSelectedRenderable({ renderable, instanceIndex });
             }
           }}
         />

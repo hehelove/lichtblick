@@ -68,7 +68,7 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
   }
 
   public override dispose(): void {
-    this.children.length = 0;
+    // 逐个移除，确保跳转清场时也能发出 removed 事件并解除父节点引用。
     this.#deleteAllEntities();
   }
 
@@ -163,21 +163,49 @@ export class TopicEntities extends Renderable<EntityTopicUserData> {
     }
   }
 
-  public deleteEntities(deletion: SceneEntityDeletion): void {
-    switch (deletion.type) {
-      case SceneEntityDeletionType.MATCHING_ID:
-        this.#deleteEntity(deletion.id);
-        break;
-      case SceneEntityDeletionType.ALL:
+  public syncEntities(
+    deletions: readonly SceneEntityDeletion[],
+    entities: readonly SceneEntity[],
+    receiveTime: bigint,
+  ): void {
+    // 一条消息的全部删除指令均先于实体更新。存在 ALL 时，单独的 ID 删除不再改变结果。
+    const clearsAll = deletions.some((deletion) => deletion.type === SceneEntityDeletionType.ALL);
+    for (const deletion of deletions) {
+      switch (deletion.type) {
+        case SceneEntityDeletionType.MATCHING_ID:
+          if (!clearsAll) {
+            this.#deleteEntity(deletion.id);
+          }
+          break;
+        case SceneEntityDeletionType.ALL:
+          break;
+        default:
+          this.renderer.settings.errors.addToTopic(
+            this.topic,
+            INVALID_DELETION_TYPE,
+            `Invalid deletion type ${deletion.type}`,
+          );
+      }
+    }
+
+    if (clearsAll) {
+      if (entities.length === 0) {
         this.#deleteAllEntities();
-        break;
-      default:
-        // Unknown action
-        this.renderer.settings.errors.addToTopic(
-          this.topic,
-          INVALID_DELETION_TYPE,
-          `Invalid deletion type ${deletion.type}`,
-        );
+        return;
+      }
+      // 全量快照只回收消失的 ID，保留稳定实体的图元、缓冲和选中状态。
+      const nextIds = new Set<string>();
+      for (const entity of entities) {
+        nextIds.add(entity.id);
+      }
+      for (const id of this.#renderablesById.keys()) {
+        if (!nextIds.has(id)) {
+          this.#deleteEntity(id);
+        }
+      }
+    }
+    for (const entity of entities) {
+      this.addOrUpdateEntity(entity, receiveTime);
     }
   }
 

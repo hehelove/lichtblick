@@ -10,7 +10,7 @@
 import "@testing-library/jest-dom";
 import { act, render, waitFor } from "@testing-library/react";
 
-import { Topic } from "@lichtblick/suite";
+import { SubscribeMessageRangeArgs, Topic } from "@lichtblick/suite";
 import MockMessagePipelineProvider from "@lichtblick/suite-base/components/MessagePipeline/MockMessagePipelineProvider";
 import { BuiltinPanelExtensionContext } from "@lichtblick/suite-base/components/PanelExtensionAdapter";
 import { useAnalytics } from "@lichtblick/suite-base/context/AnalyticsContext";
@@ -422,10 +422,10 @@ describe("ThreeDeeRender", () => {
       const mockContext = createMockContext();
       const props = setup({}, mockContext);
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
 
       await waitFor(() => {
         expect(mockContext.onRender).toBeDefined();
@@ -461,10 +461,10 @@ describe("ThreeDeeRender", () => {
       const mockContext = createMockContext();
       const props = setup({}, mockContext);
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
 
       await waitFor(() => {
         expect(mockContext.onRender).toBeDefined();
@@ -508,10 +508,10 @@ describe("ThreeDeeRender", () => {
       const mockContext = createMockContext();
       const props = setup({}, mockContext);
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
 
       await waitFor(() => {
         expect(mockContext.onRender).toBeDefined();
@@ -544,7 +544,31 @@ describe("ThreeDeeRender", () => {
     });
   });
 
-  describe("transfom topic preloading", () => {
+  it("目标回收时同步清理默认和自定义的选中变量", () => {
+    const instance = createMockRenderer();
+    mockedRenderer.mockImplementationOnce(() => instance as unknown as Renderer);
+    const props = setup();
+    render(
+      <MockMessagePipelineProvider>
+        <ThreeDeeRender {...props} />
+      </MockMessagePipelineProvider>,
+    );
+
+    act(() => {
+      instance.emit("selectedRenderable", {
+        renderable: { idFromMessage: () => "a", selectedIdVariable: () => "tracked_id" },
+      });
+    });
+    expect(props.context.setVariable).toHaveBeenCalledWith("tracked_id", "a");
+    expect(props.context.setVariable).toHaveBeenCalledWith("selected_id", "a");
+    act(() => {
+      instance.emit("selectedRenderable", undefined);
+    });
+    expect(props.context.setVariable).toHaveBeenCalledWith("tracked_id", undefined);
+    expect(props.context.setVariable).toHaveBeenCalledWith("selected_id", undefined);
+  });
+
+  describe("transform topic preloading", () => {
     const mockUnsubscribe = jest.fn();
     const createPreloadingContext = (overrides?: {
       onSubscribe?: (args: any) => (() => void) | void;
@@ -599,10 +623,10 @@ describe("ThreeDeeRender", () => {
 
       // When
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
 
       await waitFor(() => {
         expect(customRendererInstance.setTopics).toBeDefined();
@@ -645,10 +669,10 @@ describe("ThreeDeeRender", () => {
         RenderStateBuilder.topic({ name: "/other", schemaName: "std_msgs/String" }),
       ];
       const { rerender } = render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
       await waitFor(() => {
         expect(customRendererInstance.setTopics).toBeDefined();
         expect(mockContext.onRender).toBeDefined();
@@ -708,10 +732,10 @@ describe("ThreeDeeRender", () => {
         RenderStateBuilder.topic({ name: "/other", schemaName: "std_msgs/String" }),
       ];
       const { rerender } = render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
       await waitFor(() => {
         expect(customRendererInstance.setTopics).toBeDefined();
         expect(mockContext.onRender).toBeDefined();
@@ -772,10 +796,10 @@ describe("ThreeDeeRender", () => {
           RenderStateBuilder.topic({ name: "/tf", schemaName: "tf2_msgs/TFMessage" }),
         ];
         render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+          <MockMessagePipelineProvider>
+            <ThreeDeeRender {...props} />
+          </MockMessagePipelineProvider>,
+        );
         await waitFor(() => {
           expect(customRendererInstance.setTopics).toBeDefined();
           expect(mockContext.onRender).toBeDefined();
@@ -829,10 +853,10 @@ describe("ThreeDeeRender", () => {
           RenderStateBuilder.topic({ name: "/tf", schemaName: "tf2_msgs/TFMessage" }),
         ];
         const { unmount } = render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+          <MockMessagePipelineProvider>
+            <ThreeDeeRender {...props} />
+          </MockMessagePipelineProvider>,
+        );
         await waitFor(() => {
           expect(customRendererInstance.setTopics).toBeDefined();
           expect(mockContext.onRender).toBeDefined();
@@ -898,10 +922,10 @@ describe("ThreeDeeRender", () => {
 
       // When
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
 
       await waitFor(() => {
         expect(customRendererInstance.setTopics).toBeDefined();
@@ -947,9 +971,14 @@ describe("ThreeDeeRender", () => {
       });
     });
 
-    it("respects custom maxPreloadMessages configuration", async () => {
+    it.each([
+      [10, 10],
+      [1000.5, 1000],
+      [-1, MAX_TRANSFORM_MESSAGES],
+      [Number.NaN, MAX_TRANSFORM_MESSAGES],
+      [100000, 50000],
+    ])("布局中的 TF 预加载上限 %p 实际保留 %p 条消息", async (configured, customMaxMessages) => {
       // Given
-      const customMaxMessages = 10;
       const totalMessages = customMaxMessages + 5;
       const topicName = "/tf";
       const messages = buildTfMessages({
@@ -978,7 +1007,7 @@ describe("ThreeDeeRender", () => {
           scene: {
             transforms: {
               enablePreloading: true,
-              maxPreloadMessages: customMaxMessages,
+              maxPreloadMessages: configured,
             },
           },
           topics: {
@@ -994,10 +1023,10 @@ describe("ThreeDeeRender", () => {
 
       // When
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
 
       await waitFor(() => {
         expect(customRendererInstance.setTopics).toBeDefined();
@@ -1087,10 +1116,10 @@ describe("ThreeDeeRender", () => {
 
       // When
       const { container } = render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
 
       await waitFor(() => {
         expect(customRendererInstance.setTopics).toBeDefined();
@@ -1152,10 +1181,10 @@ describe("ThreeDeeRender", () => {
 
       // When
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
 
       await waitFor(() => {
         expect(customRendererInstance.setTopics).toBeDefined();
@@ -1244,10 +1273,10 @@ describe("ThreeDeeRender", () => {
 
       // When
       const { container } = render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
 
       await waitFor(() => {
         expect(customRendererInstance.setTopics).toBeDefined();
@@ -1279,6 +1308,136 @@ describe("ThreeDeeRender", () => {
     });
   });
 
+  describe("坐标变换预加载的内存管理", () => {
+    it("范围订阅已覆盖的变换话题不再要求播放器缓存全量历史", async () => {
+      const topicName = "/tf";
+      const subscribe = jest.fn();
+      const subscribeMessageRange = jest.fn(() => jest.fn());
+      const customRendererInstance = createMockRenderer({
+        schemaSubscriptions: new Map([["tf2_msgs/TFMessage", [{ preload: true }]]]),
+      });
+      mockedRenderer.mockImplementationOnce(() => customRendererInstance as unknown as Renderer);
+
+      const mockContext = createMockContext({
+        subscribe,
+        subscribeMessageRange,
+        initialState: {
+          scene: { transforms: { enablePreloading: true } },
+          topics: { [topicName]: { visible: true } },
+        },
+      });
+
+      render(
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...setup({}, mockContext)} />
+        </MockMessagePipelineProvider>,
+      );
+      await waitFor(() => {
+        expect(mockContext.onRender).toBeDefined();
+      });
+
+      act(() => {
+        mockContext.onRender!(
+          {
+            topics: [
+              RenderStateBuilder.topic({ name: topicName, schemaName: "tf2_msgs/TFMessage" }),
+            ],
+          },
+          jest.fn(),
+        );
+      });
+
+      await waitFor(() => {
+        expect(subscribe).toHaveBeenCalled();
+        expect(subscribeMessageRange).toHaveBeenCalled();
+      });
+      const calls = subscribe.mock.calls;
+      const subscriptions = calls[calls.length - 1]?.[0] as Record<string, unknown>[];
+      expect(subscriptions).toHaveLength(1);
+      expect(subscriptions[0]).toEqual(
+        expect.objectContaining({ topic: topicName, sampling: undefined }),
+      );
+      expect(subscriptions[0]).not.toHaveProperty("preload");
+    });
+
+    it("预加载仅保留转换结果，原消息保持不变", async () => {
+      const topicName = "/tf";
+      const convertedMessage = { transforms: [{ child_frame_id: "base_link" }] };
+      const originalMessage = { transforms: [{ raw: true }] };
+      const preloaded = MessageEventBuilder.messageEvent({
+        topic: topicName,
+        schemaName: "foxglove.FrameTransforms",
+        message: convertedMessage,
+        receiveTime: { sec: 100, nsec: 5 },
+        originalMessageEvent: MessageEventBuilder.messageEvent({
+          topic: topicName,
+          schemaName: "tf2_msgs/TFMessage",
+          message: originalMessage,
+          receiveTime: { sec: 100, nsec: 5 },
+        }),
+      });
+
+      const customRendererInstance = createMockRenderer({
+        schemaSubscriptions: new Map([["tf2_msgs/TFMessage", [{ preload: true }]]]),
+      });
+      mockedRenderer.mockImplementationOnce(() => customRendererInstance as unknown as Renderer);
+
+      const mockContext = createMockContext({
+        initialState: {
+          scene: { transforms: { enablePreloading: true } },
+          topics: { [topicName]: { visible: true } },
+        },
+        subscribeMessageRange: jest.fn((args: SubscribeMessageRangeArgs) => {
+          const batchIterator = {
+            async *[Symbol.asyncIterator]() {
+              yield [preloaded];
+            },
+          };
+          void args.onNewRangeIterator(batchIterator);
+          return jest.fn();
+        }),
+      });
+
+      render(
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...setup({}, mockContext)} />
+        </MockMessagePipelineProvider>,
+      );
+      await waitFor(() => {
+        expect(mockContext.onRender).toBeDefined();
+      });
+
+      act(() => {
+        mockContext.onRender!(
+          {
+            topics: [
+              RenderStateBuilder.topic({ name: topicName, schemaName: "tf2_msgs/TFMessage" }),
+            ],
+            currentFrame: [],
+            currentTime: { sec: 100, nsec: 0 },
+          },
+          jest.fn(),
+        );
+      });
+
+      await waitFor(
+        () => {
+          expect(
+            customRendererInstance.handleAllFramesMessages.mock.calls.at(-1)?.[0],
+          ).toHaveLength(1);
+        },
+        { timeout: 2000 },
+      );
+      const calls = customRendererInstance.handleAllFramesMessages.mock.calls;
+      const lastFrames = calls[calls.length - 1]?.[0] as MessageEvent[];
+      expect(lastFrames).toHaveLength(1);
+      expect(lastFrames[0]?.message).toBe(convertedMessage);
+      expect(lastFrames[0]?.originalMessageEvent).toBeUndefined();
+      expect(lastFrames[0]).not.toBe(preloaded);
+      expect(preloaded.originalMessageEvent?.message).toBe(originalMessage);
+    });
+  });
+
   describe("transform preload alert", () => {
     const TRANSFORM_ALERT_ID = "transform-preload";
 
@@ -1299,10 +1458,10 @@ describe("ThreeDeeRender", () => {
       const props = setup({}, mockContext);
 
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
       await waitFor(() => {
         expect(mockContext.onRender).toBeDefined();
       });
@@ -1339,10 +1498,10 @@ describe("ThreeDeeRender", () => {
       const props = setup({}, mockContext);
 
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
       await waitFor(() => {
         expect(mockContext.onRender).toBeDefined();
       });
@@ -1367,10 +1526,10 @@ describe("ThreeDeeRender", () => {
       const props = setup({}, mockContext);
 
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
       await waitFor(() => {
         expect(mockContext.onRender).toBeDefined();
       });
@@ -1394,10 +1553,10 @@ describe("ThreeDeeRender", () => {
       const props = setup({}, mockContext);
 
       render(
-      <MockMessagePipelineProvider>
-        <ThreeDeeRender {...props} />
-      </MockMessagePipelineProvider>,
-    );
+        <MockMessagePipelineProvider>
+          <ThreeDeeRender {...props} />
+        </MockMessagePipelineProvider>,
+      );
       await waitFor(() => {
         expect(mockContext.onRender).toBeDefined();
       });
